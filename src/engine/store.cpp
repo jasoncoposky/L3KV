@@ -405,7 +405,10 @@ void Engine::batch_put(const lite3cpp::Buffer &batch, uint32_t principal_id) {
     std::vector<PreparedPut> prepared;
     std::array<bool, SHARDS> touched{};
     size_t root = 0;
-    for (auto it = batch.begin(root), end = batch.end(root); it != end; ++it) {
+    const auto bv = batch.view();
+    const uint8_t *base_ptr = bv.data();
+    const size_t bound = bv.size();
+    for (auto it = bv.begin(root), end = bv.end(root); it != end; ++it) {
       std::string_view key_sv = it->key;
       if (principal_id != INTERNAL_UID && principal_id != ADMIN_UID) {
         auto perm = credentials_->check_permission(principal_id, key_sv);
@@ -415,16 +418,22 @@ void Engine::batch_put(const lite3cpp::Buffer &batch, uint32_t principal_id) {
         }
       }
 
-      lite3cpp::HashedKey hk(key_sv);
-      std::string_view val_sv;
-      if (auto s = batch.try_get_str(root, hk)) {
-        val_sv = *s;
-      } else if (auto b = batch.try_get_bytes(root, hk)) {
-        val_sv = std::string_view(reinterpret_cast<const char *>(b->data()),
-                                  b->size());
-      } else {
+      if (it->value_type != lite3cpp::Type::String &&
+          it->value_type != lite3cpp::Type::Bytes) {
         continue;
       }
+      const size_t payload_hdr = it->value_offset + 1;
+      if (payload_hdr > bound || bound - payload_hdr < sizeof(uint32_t)) {
+        continue;
+      }
+      uint32_t vlen = 0;
+      std::memcpy(&vlen, base_ptr + payload_hdr, sizeof(uint32_t));
+      const size_t payload_start = payload_hdr + sizeof(uint32_t);
+      if (vlen > bound - payload_start) {
+        continue;
+      }
+      std::string_view val_sv(
+          reinterpret_cast<const char *>(base_ptr + payload_start), vlen);
 
       const bool is_meta = key_sv.ends_with(":meta");
       auto vblob = std::make_shared<Blob>(val_sv, zstd_manager_.get(), nullptr,
@@ -498,6 +507,7 @@ void Engine::batch_put(const lite3cpp::Buffer &batch, uint32_t principal_id) {
 
 lite3cpp::Buffer Engine::batch_get(const std::vector<std::string> &keys, uint32_t principal_id) {
     lite3cpp::Buffer res;
+    res.reserve(std::max<size_t>(256, keys.size() * 64));
     res.init_object();
     for (const auto &k : keys) {
       if (principal_id != INTERNAL_UID && principal_id != ADMIN_UID) {

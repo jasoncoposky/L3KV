@@ -369,7 +369,7 @@ public:
 
     if (is_json_payload(data)) {
       try {
-        buf_ = lite3cpp::lite3_json::from_json_string(data);
+        lite3cpp::lite3_json::from_json_into(data, buf_);
         compressed_ = false;
         original_size_ = static_cast<uint32_t>(buf_.size());
         content_hash_ = non_zero_hash(buf_.data(), buf_.size());
@@ -716,7 +716,7 @@ private:
         raw_bytes.size() < lite3cpp::config::node_size) {
       return false;
     }
-    auto mbuf = lite3cpp::Buffer::from_view(
+    lite3cpp::BufferView mbuf(
         reinterpret_cast<const uint8_t *>(raw_bytes.data()), raw_bytes.size());
     auto tomb = mbuf.try_get_bool(0, "tombstone"_hk);
     if (!tomb.has_value() || !*tomb) {
@@ -752,7 +752,7 @@ private:
     }
 
     std::vector<uint8_t> decomp;
-    lite3cpp::Buffer mbuf;
+    lite3cpp::BufferView mbuf;
     if (it->second->compressed_) {
       decomp.resize(it->second->original_size_);
       if (!zstd_manager_->decompress_into(it->second->buf_.data(),
@@ -760,10 +760,9 @@ private:
                                           decomp.data(), decomp.size())) {
         return {0, 0, 0};
       }
-      mbuf = lite3cpp::Buffer::from_view(decomp.data(), decomp.size());
+      mbuf = lite3cpp::BufferView(decomp.data(), decomp.size());
     } else {
-      mbuf = lite3cpp::Buffer::from_view(it->second->buf_.data(),
-                                         it->second->buf_.size());
+      mbuf = it->second->buf_.view();
     }
     if (mbuf.size() < lite3cpp::config::node_size) {
       return {0, 0, 0};
@@ -943,17 +942,16 @@ private:
           std::from_chars(uid_sv.data(), uid_sv.data() + uid_sv.size(), uid);
       if (ec == std::errc{} && ptr == uid_sv.data() + uid_sv.size()) {
         std::vector<uint8_t> decomp;
-        lite3cpp::Buffer view_buf;
+        lite3cpp::BufferView view_buf;
         if (stored_blob.compressed_) {
           decomp.resize(stored_blob.original_size_);
           if (zstd_manager_->decompress_into(stored_blob.buf_.data(),
                                              stored_blob.buf_.size(),
                                              decomp.data(), decomp.size())) {
-            view_buf = lite3cpp::Buffer::from_view(decomp.data(), decomp.size());
+            view_buf = lite3cpp::BufferView(decomp.data(), decomp.size());
           }
         } else if (stored_blob.buf_.size() >= lite3cpp::config::node_size) {
-          view_buf = lite3cpp::Buffer::from_view(stored_blob.buf_.data(),
-                                                 stored_blob.buf_.size());
+          view_buf = stored_blob.buf_.view();
         }
         if (view_buf.size() >= lite3cpp::config::node_size) {
           auto uname = view_buf.try_get_str(0, "name"_hk);
@@ -997,7 +995,7 @@ public:
     const bool is_sys = key.starts_with("sys:");
     if (is_meta && key.size() > 5) {
       using namespace lite3cpp::literals;
-      auto view_buf = lite3cpp::Buffer::from_view(
+      lite3cpp::BufferView view_buf(
           reinterpret_cast<const uint8_t *>(json_body.data()),
           json_body.size());
       int64_t recovered_exp = 0;

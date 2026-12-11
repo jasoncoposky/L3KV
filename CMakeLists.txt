@@ -290,6 +290,10 @@ add_executable(bench_engine_threaded src/tests_cpp/bench_engine_threaded.cpp)
 target_include_directories(bench_engine_threaded PRIVATE src)
 target_link_libraries(bench_engine_threaded PRIVATE Threads::Threads l3kv_engine)
 
+add_executable(bench_lite3_paths src/tests_cpp/bench_lite3_paths.cpp)
+target_include_directories(bench_lite3_paths PRIVATE src)
+target_link_libraries(bench_lite3_paths PRIVATE Threads::Threads l3kv_engine)
+
 if(MSVC)
     add_definitions(-D_WIN32_WINNT=0x0A00 -DNOMINMAX)
 endif()
