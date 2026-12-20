@@ -1031,6 +1031,69 @@ std::vector<std::string> Engine::get_prefix_keys_all_shards(const std::string &p
     return results;
   }
 
+std::optional<size_t>
+Engine::routing_shard_for_prefix(std::string_view prefix) const noexcept {
+  if (has_complete_routing_tag(prefix)) {
+    return get_routing_shard(prefix);
+  }
+  return std::nullopt;
+}
+
+void Engine::visit_shard_prefix_views(
+    size_t shard_idx, const std::string &prefix, const std::string &start_key,
+    uint32_t principal_id,
+    const std::function<bool(std::string_view, lite3cpp::BufferView)>
+        &visitor) {
+  if (shard_idx >= SHARDS || !visitor) {
+    return;
+  }
+  const int64_t now_us = now_epoch_us();
+  const bool check_acl =
+      (principal_id != INTERNAL_UID && principal_id != ADMIN_UID);
+
+  auto &s = *shards_[shard_idx];
+  std::shared_lock<std::shared_mutex> lock(s.read_mu);
+  auto it = (!start_key.empty() && start_key >= prefix)
+                ? s.map.upper_bound(start_key)
+                : s.map.lower_bound(prefix);
+
+  std::vector<uint8_t> decompress_scratch;
+  while (it != s.map.end() && it->first.starts_with(prefix)) {
+    if (!it->second || it->second->buf_.size() == 0 ||
+        it->second->is_expired(now_us) || it->first.ends_with(":meta")) {
+      ++it;
+      continue;
+    }
+    if (check_acl) {
+      auto perm = credentials_->check_permission(principal_id, it->first);
+      if (!(perm & Permission::READ) && !(perm & Permission::ADMIN)) {
+        ++it;
+        continue;
+      }
+    }
+    lite3cpp::BufferView view;
+    if (it->second->compressed_) {
+      const size_t orig = it->second->original_size_;
+      if (decompress_scratch.size() < orig) {
+        decompress_scratch.resize(orig);
+      }
+      if (!zstd_manager_->decompress_into(it->second->buf_.data(),
+                                          it->second->buf_.size(),
+                                          decompress_scratch.data(), orig)) {
+        ++it;
+        continue;
+      }
+      view = lite3cpp::BufferView(decompress_scratch.data(), orig);
+    } else {
+      view = it->second->buf_.view();
+    }
+    if (!visitor(it->first, view)) {
+      break;
+    }
+    ++it;
+  }
+}
+
 std::vector<std::pair<std::string, lite3cpp::Buffer>> Engine::scan_prefix_kv(const std::string &prefix, const std::string &start_key, size_t limit, uint32_t principal_id) {
     if (limit == 0) {
       return {};

@@ -1192,6 +1192,14 @@ public:
   std::vector<std::string>
   get_prefix_keys_all_shards(const std::string &prefix,
                              const std::string &start_key, size_t limit);
+  static constexpr size_t shard_count() noexcept { return SHARDS; }
+  std::optional<size_t>
+  routing_shard_for_prefix(std::string_view prefix) const noexcept;
+  void visit_shard_prefix_views(
+      size_t shard_idx, const std::string &prefix, const std::string &start_key,
+      uint32_t principal_id,
+      const std::function<bool(std::string_view, lite3cpp::BufferView)>
+          &visitor);
   std::vector<std::pair<std::string, lite3cpp::Buffer>>
   scan_prefix_kv(const std::string &prefix, const std::string &start_key,
                  size_t limit, uint32_t principal_id = ADMIN_UID);

@@ -10,6 +10,7 @@
 *   **Non-Allocating KeyBuilder:** High-performance meta-key generation with zero heap pressure in the hot write path.
 *   **Graceful Durability:** Guaranteed persistence on shutdown (`SIGINT`, `SIGTERM`).
 *   **Zero-Parse Mutations:** Update a single field in a 10MB document in **< 1 µs**.
+*   **Zero-Copy Shard Visitor (`visit_shard_prefix_views`):** Scans shard `BTreeMap` ranges directly over zero-copy `lite3cpp::BufferView`s (with reusable decompression scratch for Zstd blobs, TTL filtering, ACL checks, and single-shard `{routing}` tag fast-path via `routing_shard_for_prefix`) for in-shard compute pushdown without per-record buffer copies.
 *   **ZeroMQ Asynchronous Interface:** High-performance binary transport layer using `ZMQ_ROUTER` and `ZMQ_DEALER` patterns.
 *   **Observability:** Built-in metrics endpoint and **HTML Dashboard**.
 
