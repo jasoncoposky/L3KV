@@ -1,8 +1,35 @@
-# L3KV: High-Performance Persistent Key-Value Store
+# MorpheKV (formerly L3KV): High-Performance Persistent Key-Value Store
 
-![L3KV Logo](assets/l3kv_logo.jpg)
+![MorpheKV Logo](assets/l3kv_logo.jpg)
 
-**L3KV** is a high-performance, persistent Key-Value service built on **Modern C++23** and the **Lite³** serialization library. It leverages zero-deserialization editing to modify large JSON documents in-place with microsecond latency.
+**MorpheKV** (formerly **L3KV**) is a high-performance, persistent Key-Value service built on **Modern C++20/23** and **Morphe** (formerly `lite3-cpp`), our Telos-verified zero-copy B-tree serialization format. It leverages zero-deserialization editing to modify large binary documents in-place with microsecond latency.
+
+## Zero-Breakage MorpheKV CMake & C++20 API
+
+Link against `morphekv::engine` (or `morphekv_engine`) and include `<morphekv/morphekv.hpp>` (`namespace morphekv`)—while maintaining 100% backward compatibility with `l3kv_engine` and `l3kv::*`:
+
+```cmake
+target_link_libraries(my_app PRIVATE morphekv::engine)
+```
+
+```cpp
+#include <morphekv/morphekv.hpp>
+
+morphekv::Engine engine("data.wal");
+```
+
+## Ecosystem Architecture
+
+| Component | Legacy / Repo Name | Role in the Stack |
+| :--- | :--- | :--- |
+| **Morphe** | `lite3-cpp` (`morphe::morphe`) | Telos-verified, zero-copy mutable B-tree binary format & C++20 API (`<morphe/morphe.hpp>`) |
+| **MorpheKV** | `L3KV` (`morphekv::engine`) | Persistent geo-distributed key-value store with direct append-only WAL & zero-copy shard scans |
+| **MorpheKVG** | `l3kvg` (`morphekvg::engine`) | Federated sharded property graph mesh with bifurcated native adjacency substrate & SIMD filtering |
+| **Dendron** | `project_dendron` | Zero-allocation active-data compute substrate: AST/bytecode VM, zero-copy lenses, Active Objects & synthesis |
+| **Insight** | `project_insight` | Generalized code indexer, CFG/DFG/SDG static analysis (IFDS/IDE/Concurrency), and C++ → Telos migration bridge |
+| **Lithos** | `project_lithos` | Split-plane data management control plane with Merkle dataset versioning, POSIX/S3/iRODS access & policy sets |
+| **Telos** | `project_telos` | Proof-carrying AST-to-LLVM 18 synthesis compiler & Z3/IFDS/borrow verification engine (zero Clang dependency) |
+| **Prisma** | `project_prisma` | Standalone ESM multi-lens `<prisma-canvas>` Web Component visualizing Lithos, Dendron, Telos & MorpheKVG graphs |
 
 ## 🚀 Features
 *   **Dynamic Scaling:** Predictive thread pool using a Kalman Filter to auto-scale resources.

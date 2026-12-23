@@ -94,6 +94,8 @@ add_library(l3kv_engine STATIC
     src/engine/store.cpp
     src/observability/simple_metrics.cpp
 )
+add_library(morphekv_engine ALIAS l3kv_engine)
+add_library(morphekv::engine ALIAS l3kv_engine)
 
 target_include_directories(l3kv_engine PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
