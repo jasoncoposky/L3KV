@@ -89,6 +89,7 @@ endif()
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_library(l3kv_engine STATIC
+    src/engine/cdc_bus.cpp
     src/engine/clock.cpp
     src/engine/mesh.cpp
     src/engine/store.cpp
@@ -109,6 +110,8 @@ target_link_libraries(l3kv_engine PUBLIC
     lite3-cpp
     libzstd_static
     xxhash
+    libzmq
+    cppzmq
 )
 if(NOT MSVC)
     target_compile_options(l3kv_engine PUBLIC $<$<CONFIG:Release,RelWithDebInfo>:-O3>)
@@ -213,6 +216,11 @@ add_executable(test_credentials src/tests_cpp/test_credentials.cpp)
 target_include_directories(test_credentials PRIVATE src)
 target_link_libraries(test_credentials PRIVATE Threads::Threads)
 add_test(NAME test_credentials COMMAND test_credentials)
+
+add_executable(test_cdc_bus src/tests_cpp/test_cdc_bus.cpp)
+target_include_directories(test_cdc_bus PRIVATE src)
+target_link_libraries(test_cdc_bus PRIVATE l3kv_engine Threads::Threads)
+add_test(NAME test_cdc_bus COMMAND test_cdc_bus)
 
 add_executable(test_mesh_stress src/tests_cpp/test_mesh_stress.cpp)
 target_include_directories(test_mesh_stress PRIVATE

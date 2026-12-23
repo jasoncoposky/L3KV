@@ -53,6 +53,7 @@ struct Config {
   std::string cluster_mode = "replicated"; // "replicated" or "sharded"
   int num_shards = 1;
   std::string server_secret;
+  std::string cdc_pub_endpoint;
 };
 
 Config load_config(const std::string &path) {
@@ -77,6 +78,7 @@ Config load_config(const std::string &path) {
     cfg.mesh_port = j.value("mesh_port", cfg.mesh_port);
     cfg.mesh_threads = j.value("mesh_threads", cfg.mesh_threads);
     cfg.server_secret = j.value("server_secret", "");
+    cfg.cdc_pub_endpoint = j.value("cdc_pub_endpoint", "");
 
     if (j.contains("cluster")) {
       auto &c = j["cluster"];
@@ -147,6 +149,13 @@ int main(int argc, char *argv[]) {
 
     // Initialize Database Engine
     l3kv::Engine db(cfg.wal_path, cfg.node_id);
+    if (!cfg.cdc_pub_endpoint.empty()) {
+      if (db.enable_cdc(cfg.cdc_pub_endpoint)) {
+        L3_INFO("MorpheKV CDC ZMQ_PUB bus bound on " + db.cdc_bus()->bound_endpoint());
+      } else {
+        L3_ERROR("Failed to bind MorpheKV CDC ZMQ_PUB bus on " + cfg.cdc_pub_endpoint);
+      }
+    }
 
     // Initialize Mesh and SyncManager (Replication)
     boost::asio::io_context io_context;

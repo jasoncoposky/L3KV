@@ -252,12 +252,19 @@ void Engine::put(std::string key, std::string json_body, uint32_t principal_id, 
     }
 
     const size_t k_idx = get_routing_shard(key);
+    const bool want_cdc = cdc_enabled_.load(std::memory_order_relaxed) && !is_meta;
+    std::string cdc_key;
+    if (want_cdc) [[unlikely]] {
+      cdc_key = key;
+    }
+    Timestamp commit_hlc{0, 0, 0};
 
     {
       std::lock_guard<std::mutex> wlk(shards_[k_idx]->write_mu);
       std::unique_lock<std::shared_mutex> slk(shards_[k_idx]->read_mu);
 
       auto now = next_timestamp();
+      commit_hlc = now;
       new_blob->hlc_ = now;
       new_blob->has_hlc_ = true;
       new_blob->is_tombstone_ = false;
@@ -274,6 +281,15 @@ void Engine::put(std::string key, std::string json_body, uint32_t principal_id, 
 
     if (is_sys && sys_ref) {
       apply_system_hooks(key, json_body, *sys_ref);
+    }
+
+    if (want_cdc && cdc_bus_) [[unlikely]] {
+      CdcEvent ev;
+      ev.op = CdcOp::PUT;
+      ev.hlc = commit_hlc;
+      ev.key = std::move(cdc_key);
+      ev.payload = std::move(json_body);
+      cdc_bus_->publish(std::move(ev));
     }
   }
 
@@ -301,6 +317,7 @@ Engine::CasResult Engine::cas_put(std::string key, std::string payload, uint64_t
     }
 
     const size_t k_idx = get_routing_shard(key);
+    Timestamp commit_hlc{0, 0, 0};
 
     {
       std::lock_guard<std::mutex> wlk(shards_[k_idx]->write_mu);
@@ -318,6 +335,7 @@ Engine::CasResult Engine::cas_put(std::string key, std::string payload, uint64_t
       }
 
       auto now = next_timestamp();
+      commit_hlc = now;
       new_blob->hlc_ = now;
       new_blob->has_hlc_ = true;
       new_blob->is_tombstone_ = false;
@@ -328,6 +346,14 @@ Engine::CasResult Engine::cas_put(std::string key, std::string payload, uint64_t
 
     if (is_sys && sys_ref) {
       apply_system_hooks(key, payload, *sys_ref);
+    }
+    if (cdc_enabled_.load(std::memory_order_relaxed) && !is_meta && cdc_bus_) [[unlikely]] {
+      CdcEvent ev;
+      ev.op = CdcOp::PUT;
+      ev.hlc = commit_hlc;
+      ev.key = std::move(key);
+      ev.payload = std::move(payload);
+      cdc_bus_->publish(std::move(ev));
     }
     return {true, new_hash, expected_hash};
   }
@@ -343,12 +369,24 @@ void Engine::patch_int(std::string key, std::string field, int64_t val, uint32_t
     std::string wal_patch = encode_wal_patch_i64(field, val);
 
     const size_t k_idx = get_routing_shard(key);
-    std::lock_guard<std::mutex> wlk(shards_[k_idx]->write_mu);
-    std::unique_lock<std::shared_mutex> slk(shards_[k_idx]->read_mu);
+    Timestamp commit_hlc{0, 0, 0};
+    {
+      std::lock_guard<std::mutex> wlk(shards_[k_idx]->write_mu);
+      std::unique_lock<std::shared_mutex> slk(shards_[k_idx]->read_mu);
 
-    auto now = next_timestamp();
-    append_wal_shard_locked(*shards_[k_idx], WalOp::PATCH_I64, key, wal_patch);
-    apply_patch_int_locked(*shards_[k_idx], key, field, val, now, true);
+      commit_hlc = next_timestamp();
+      append_wal_shard_locked(*shards_[k_idx], WalOp::PATCH_I64, key, wal_patch);
+      apply_patch_int_locked(*shards_[k_idx], key, field, val, commit_hlc, true);
+    }
+    if (cdc_enabled_.load(std::memory_order_relaxed) && cdc_bus_) [[unlikely]] {
+      CdcEvent ev;
+      ev.op = CdcOp::PATCH_I64;
+      ev.hlc = commit_hlc;
+      ev.key = std::move(key);
+      ev.field = std::move(field);
+      ev.val_i64 = val;
+      cdc_bus_->publish(std::move(ev));
+    }
   }
 
 void Engine::patch_str(std::string key, std::string field, std::string val, uint32_t principal_id) {
@@ -362,12 +400,24 @@ void Engine::patch_str(std::string key, std::string field, std::string val, uint
     std::string wal_patch = encode_wal_patch_str(field, val);
 
     const size_t k_idx = get_routing_shard(key);
-    std::lock_guard<std::mutex> wlk(shards_[k_idx]->write_mu);
-    std::unique_lock<std::shared_mutex> slk(shards_[k_idx]->read_mu);
+    Timestamp commit_hlc{0, 0, 0};
+    {
+      std::lock_guard<std::mutex> wlk(shards_[k_idx]->write_mu);
+      std::unique_lock<std::shared_mutex> slk(shards_[k_idx]->read_mu);
 
-    auto now = next_timestamp();
-    append_wal_shard_locked(*shards_[k_idx], WalOp::PATCH_STR, key, wal_patch);
-    apply_patch_str_locked(*shards_[k_idx], key, field, val, now, true);
+      commit_hlc = next_timestamp();
+      append_wal_shard_locked(*shards_[k_idx], WalOp::PATCH_STR, key, wal_patch);
+      apply_patch_str_locked(*shards_[k_idx], key, field, val, commit_hlc, true);
+    }
+    if (cdc_enabled_.load(std::memory_order_relaxed) && cdc_bus_) [[unlikely]] {
+      CdcEvent ev;
+      ev.op = CdcOp::PATCH_STR;
+      ev.hlc = commit_hlc;
+      ev.key = std::move(key);
+      ev.field = std::move(field);
+      ev.payload = std::move(val);
+      cdc_bus_->publish(std::move(ev));
+    }
   }
 
 bool Engine::del(const std::string &key, uint32_t principal_id) {
@@ -379,12 +429,24 @@ bool Engine::del(const std::string &key, uint32_t principal_id) {
     }
 
     const size_t k_idx = get_routing_shard(key);
-    std::lock_guard<std::mutex> wlk(shards_[k_idx]->write_mu);
-    std::unique_lock<std::shared_mutex> slk(shards_[k_idx]->read_mu);
+    Timestamp commit_hlc{0, 0, 0};
+    bool existed = false;
+    {
+      std::lock_guard<std::mutex> wlk(shards_[k_idx]->write_mu);
+      std::unique_lock<std::shared_mutex> slk(shards_[k_idx]->read_mu);
 
-    auto now = next_timestamp();
-    append_wal_shard_locked(*shards_[k_idx], WalOp::DELETE_, key, "");
-    return apply_del_locked(*shards_[k_idx], key, now, true);
+      commit_hlc = next_timestamp();
+      append_wal_shard_locked(*shards_[k_idx], WalOp::DELETE_, key, "");
+      existed = apply_del_locked(*shards_[k_idx], key, commit_hlc, true);
+    }
+    if (cdc_enabled_.load(std::memory_order_relaxed) && cdc_bus_) [[unlikely]] {
+      CdcEvent ev;
+      ev.op = CdcOp::DEL;
+      ev.hlc = commit_hlc;
+      ev.key = key;
+      cdc_bus_->publish(std::move(ev));
+    }
+    return existed;
   }
 
 void Engine::batch_put(const lite3cpp::Buffer &batch, uint32_t principal_id) {
@@ -474,12 +536,25 @@ void Engine::batch_put(const lite3cpp::Buffer &batch, uint32_t principal_id) {
 
       std::vector<BatchOp> wal_batch;
       wal_batch.reserve(prepared.size());
+      const bool want_cdc = cdc_enabled_.load(std::memory_order_relaxed);
+      std::vector<CdcEvent> cdc_batch;
+      if (want_cdc) [[unlikely]] {
+        cdc_batch.reserve(prepared.size());
+      }
       for (auto &item : prepared) {
         auto now = next_timestamp();
         item.val_blob->hlc_ = now;
         item.val_blob->has_hlc_ = true;
         item.val_blob->is_tombstone_ = false;
         wal_batch.push_back({WalOp::PUT, item.key, item.val});
+        if (want_cdc && !item.key.ends_with(":meta")) [[unlikely]] {
+          CdcEvent ev;
+          ev.op = CdcOp::PUT;
+          ev.hlc = now;
+          ev.key.assign(item.key.data(), item.key.size());
+          ev.payload.assign(item.val.data(), item.val.size());
+          cdc_batch.push_back(std::move(ev));
+        }
       }
 
       for (size_t i = 0; i < SHARDS; ++i) {
@@ -495,6 +570,13 @@ void Engine::batch_put(const lite3cpp::Buffer &batch, uint32_t principal_id) {
         }
         upsert_blob_locked(*shards_[item.k_shard], item.key,
                            std::move(item.val_blob));
+      }
+      shard_locks.clear();
+      write_locks.clear();
+      if (want_cdc && cdc_bus_) [[unlikely]] {
+        for (auto &ev : cdc_batch) {
+          cdc_bus_->publish(std::move(ev));
+        }
       }
     }
 
@@ -660,6 +742,17 @@ void Engine::apply_mutation(const Mutation &m) {
 
     if (is_sys && sys_ref) {
       apply_system_hooks(m.key, val_sv, *sys_ref);
+    }
+    if (cdc_enabled_.load(std::memory_order_relaxed) && cdc_bus_ &&
+        !m.key.ends_with(":meta")) [[unlikely]] {
+      CdcEvent ev;
+      ev.op = m.is_delete ? CdcOp::DEL : CdcOp::PUT;
+      ev.hlc = m.timestamp;
+      ev.key = m.key;
+      if (!m.is_delete) {
+        ev.payload.assign(val_sv.data(), val_sv.size());
+      }
+      cdc_bus_->publish(std::move(ev));
     }
   }
 

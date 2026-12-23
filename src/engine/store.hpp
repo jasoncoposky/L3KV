@@ -1,6 +1,7 @@
 #pragma once
 #include "KeyBuilder.hpp"
 #include "btree_map.hpp"
+#include "cdc_bus.hpp"
 #include "clock.hpp"
 #include "credential_manager.hpp"
 #include "merkle.hpp"
@@ -519,10 +520,33 @@ class Engine {
   MerkleTree merkle_;
   std::unique_ptr<ZstdManager> zstd_manager_;
   std::unique_ptr<CredentialManager> credentials_;
+  std::unique_ptr<CdcBus> cdc_bus_;
+  std::atomic<bool> cdc_enabled_{false};
 
 public:
   CredentialManager &credentials() { return *credentials_; }
   HybridLogicalClock &get_clock() { return clock_; }
+
+  bool enable_cdc(const std::string &endpoint, size_t max_queue_size = 65536, int sndhwm = 10000) {
+    if (!cdc_bus_) {
+      cdc_bus_ = std::make_unique<CdcBus>(max_queue_size, sndhwm);
+    }
+    const bool ok = cdc_bus_->start(endpoint);
+    cdc_enabled_.store(ok, std::memory_order_release);
+    return ok;
+  }
+
+  void disable_cdc() {
+    cdc_enabled_.store(false, std::memory_order_release);
+    if (cdc_bus_) {
+      cdc_bus_->stop();
+    }
+  }
+
+  CdcBus *cdc_bus() const noexcept { return cdc_bus_.get(); }
+  [[nodiscard]] bool is_cdc_enabled() const noexcept {
+    return cdc_enabled_.load(std::memory_order_relaxed);
+  }
 
   size_t get_routing_shard(std::string_view key) const noexcept {
     size_t start = key.find('{');
